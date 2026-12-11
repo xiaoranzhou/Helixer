@@ -85,7 +85,7 @@ every Nvidia driver should work):
 
 
 ### via Docker / Singularity (recommended)
-See https://github.com/gglyptodon/helixer-docker
+See https://github.com/usadellab/helixer-docker, or build directly from [docker/Dockerfile](docker/Dockerfile) (see [docs/docker.md](docs/docker.md)).
 
 > Additionally, please see notes on usage, which will differ
 > slightly from the example below. 
