@@ -1,0 +1,45 @@
+name: Docker CI
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'docker/**'
+      - '.dockerignore'
+      - 'pyproject.toml'
+      - 'helixer/**'
+      - '.github/workflows/docker.yml'
+  workflow_dispatch:
+
+jobs:
+  build-and-smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - uses: docker/setup-buildx-action@v3
+
+    - name: Build CPU image (Python 3.12)
+      uses: docker/build-push-action@v6
+      with:
+        context: .
+        file: docker/Dockerfile
+        load: true
+        tags: helixer:ci-py312-cpu
+        build-args: |
+          PYTHON_VERSION=3.12
+          HELIXER_EXTRA=
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+
+    - name: Smoke-test Helixer and HelixerPost
+      run: |
+        docker run --rm --tmpfs /ramtmp:rw,size=2g helixer:ci-py312-cpu bash -c '
+          set -e
+          Helixer.py --help >/dev/null
+          helixer_post_bin --version
+          python3 -m pip install -q pytest
+          ln -s /opt/helixer /tmp/Helixer && cd /tmp/Helixer/helixer
+          pytest -q tests/test_imports.py tests/test_cross_platform.py
+          pytest -q tests/test_integration.py -k "not (TestHybridModelPrediction or TestHelixerPyCLI or TestOneVsThreeStepEquivalence)"
+        '

@@ -7,36 +7,41 @@ on:
     branches: [ main ]
 
 jobs:
-  build:
+  test:
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        python-version: ['3.10']
-    
+        os: [ubuntu-latest, macos-latest]
+        python-version: ['3.10', '3.11', '3.12', '3.13']
+        include:
+          - os: ubuntu-latest
+            python-version: '3.14'
+
     steps:
     - uses: actions/checkout@v7
 
     - name: Set up Python ${{ matrix.python-version }}
       uses: actions/setup-python@v7
       with:
-        python-version:  ${{ matrix.python-version }}
+        python-version: ${{ matrix.python-version }}
+        cache: pip
 
     - name: Install dependencies
       run: |
-        python -m pip install "pip @ https://files.pythonhosted.org/packages/3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f/pip-26.2.2-py3-none-any.whl#sha256=fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70"
+        python -m pip install --upgrade pip
         pip install flake8 pytest
         pip install .
-        if [ -f requirements.3.10.txt ]; then pip install -r requirements.3.10.txt; fi
-        
+
     - name: Lint with flake8
       run: |
         # stop the build if there are Python syntax errors or undefined names
         flake8 helixer --count --select=E9,F63,F7,F82 --show-source --statistics
         # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
-        flake8 helixer --count --exit-zero --max-complexity=10 --ignore=E501  --statistics
+        flake8 helixer --count --exit-zero --max-complexity=10 --ignore=E501 --statistics
 
-    - name: Test with pytest
+    - name: Run unit, cross-platform, and CLI tests
       run: |
-        cd helixer 
+        cd helixer
         pytest --ignore=tests/test_training.py --ignore=tests/test_integration.py --ignore=tests/test_imports.py
+        pytest -q tests/test_integration.py -k "TestGeenuff2h5CLI or TestFasta2h5CLI"
