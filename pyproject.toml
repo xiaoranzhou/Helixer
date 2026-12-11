@@ -17,9 +17,10 @@ classifiers = [
 dependencies = [
     "geenuff @ git+https://github.com/usadellab/GeenuFF@v0.4.0",
     "sqlalchemy==1.4.54",
-    "tensorflow==2.15.1",
-    "tensorflow-addons>=0.21.0",
-    "Keras<3.0.0",
+    "tensorflow==2.15.1; python_version < '3.12'",
+    "tensorflow>=2.16.2; python_version >= '3.12'",
+    "Keras<3.0.0; python_version < '3.12'",
+    "tf-keras>=2.16.0; python_version >= '3.12'",
     "keras_layer_normalization",
     "terminaltables",
     "HTSeq",
@@ -46,7 +47,17 @@ authors = [
 
 [project.optional-dependencies]
 # NVIDIA's CUDA libraries matching the installed TensorFlow version, only available for Linux
-gpu = ["tensorflow[and-cuda]==2.15.1; sys_platform == 'linux'"]
+gpu = [
+    "tensorflow[and-cuda]==2.15.1; python_version < '3.12' and sys_platform == 'linux'",
+    "tensorflow[and-cuda]>=2.16.2; python_version >= '3.12' and sys_platform == 'linux'",
+]
+# Apple Silicon Metal GPU support for macOS (tensorflow-metal supports up to Python 3.12 / TF 2.18)
+metal = [
+    "tensorflow-metal==1.1.0; python_version < '3.12' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "tensorflow<2.19; python_version == '3.12' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "tf-keras<2.19; python_version == '3.12' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "tensorflow-metal==1.2.0; python_version == '3.12' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
 
 [project.urls]
 "Homepage" = "https://github.com/usadellab/Helixer"

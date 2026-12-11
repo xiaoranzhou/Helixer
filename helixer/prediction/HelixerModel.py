@@ -30,7 +30,6 @@ from tensorflow.keras import backend as K
 from tensorflow.keras.models import load_model, Model
 from tensorflow.keras.utils import Sequence
 from tensorflow.keras.layers import Input
-from tensorflow_addons.optimizers import AdamW
 
 import helixer.core.helpers
 from helixer.core.helpers import is_progress_step
@@ -108,7 +107,7 @@ class ConfusionMatrixTrain(Callback):
     def on_train_end(self, logs: dict | None = None) -> None:
         if os.path.isdir(self.large_eval_folder):
             # load best model
-            best_model = load_model(self.save_model_path)
+            best_model = load_model(self.save_model_path, compile=False)
             # double check that we loaded the correct model, can be remove if confirmed this works
             logger.info('\nValidation set again:')
             _, _, val_genic_f1 = HelixerModel.run_metrics(self.val_generator, best_model, print_to_stdout=True,
@@ -210,17 +209,22 @@ class HelixerSequence(Sequence):
 
         self.data_lists = [[] for _ in range(len(self.data_list_names))]
         self.data_dtypes = [self.h5_files[0][name].dtype for name in self.data_list_names]
+        self._stream_h5 = None
 
-        self.compressor = numcodecs.blosc.Blosc(cname='blosclz', clevel=4, shuffle=2)  # use BITSHUFFLE
+        self.compressor = numcodecs.blosc.Blosc(cname='blosclz', clevel=4, shuffle=2,
+                                                blocksize=262144)  # use BITSHUFFLE
 
         logger.info(f'Starting to load {self.mode} data into memory...')
 
         for h5_file in self.h5_files:
             self._load_one_h5(h5_file)
 
-        for name, data_list in zip(self.data_list_names, self.data_lists):
-            comp_data_size = sum([sys.getsizeof(e) for e in data_list])
-            logger.info(f'Compressed data size of {name} is at least {comp_data_size / 2 ** 30:.4f} GB')
+        if self._stream_h5 is not None:
+            logger.info(f'Streaming data/X directly from uncompressed HDF5 ({len(self.data_lists[0])} chunks)')
+        else:
+            for name, data_list in zip(self.data_list_names, self.data_lists):
+                comp_data_size = sum([sys.getsizeof(e) for e in data_list])
+                logger.info(f'Compressed data size of {name} is at least {comp_data_size / 2 ** 30:.4f} GB')
 
         self.n_seqs = len(self.data_lists[0])
         logger.info(f'setting self.n_seqs to {self.n_seqs}, bc that is len of {self.data_list_names[0]}\n')
@@ -243,9 +247,16 @@ class HelixerSequence(Sequence):
 
         if self.debug:
             # so that total sequences between all files add to ~1000
-            n_seqs = max(1000 // len(self.h5_files), 1)
+            n_seqs = min(x_dset.shape[0], max(1000 // len(self.h5_files), 1))
         else:
             n_seqs = x_dset.shape[0]
+
+        if (self.mode == 'test' and self.only_predictions and not self.input_coverage
+                and x_dset.compression is None):
+            self._stream_h5 = h5_file
+            self._stream_se = h5_file['data/start_ends'][:n_seqs]
+            self.data_lists[0] = range(n_seqs)
+            return
 
         if self.mode == "train" or self.mode == 'val':
             mask = np.logical_and(h5_file['data/is_annotated'],
@@ -355,6 +366,14 @@ class HelixerSequence(Sequence):
 
     def _decode_one(self, name, h5_indices):
         """decode batch delineated by h5_indices from compressed data originally from dataset {name}"""
+        if self._stream_h5 is not None and name == 'data/X':
+            uniq, inv = np.unique(np.asarray(h5_indices, dtype=np.int64), return_inverse=True)
+            if uniq[-1] - uniq[0] + 1 == len(uniq):
+                raw = self._stream_h5['data/X'][int(uniq[0]):int(uniq[-1]) + 1]
+            else:
+                raw = self._stream_h5['data/X'][uniq]
+            fixed = self._fix_reverse_strand_padding(self.chunk_size, self._stream_se[uniq], raw)
+            return [fixed[i] for i in inv]
         i = self.data_list_names.index(name)
         dtype = self.data_dtypes[i]
         data_list = self.data_lists[i]
@@ -552,7 +571,7 @@ class HelixerModel(ABC):
         self.parser.add_argument('--check-every-nth-batch', type=int, default=1_000_000)
         self.parser.add_argument('--log-interval-fraction', type=float, default=0.05,
                                  help='progress log fraction during training/validation batches e.g. 0.05 '
-                                      'logs every 5 % of batches (default: 0.05)')
+                                      'logs every 5 %% of batches (default: 0.05)')
         self.parser.add_argument('--optimizer', type=str, default='adamw')
         self.parser.add_argument('--clip-norm', type=float, default=3.0)
         self.parser.add_argument('--learning-rate', type=float, default=3e-4)
@@ -571,8 +590,9 @@ class HelixerModel(ABC):
         self.parser.add_argument('-l', '--load-model-path', type=str, default='')
         self.parser.add_argument('-t', '--test-data', type=str, default='')
         self.parser.add_argument('-p', '--prediction-output-path', type=str, default='predictions.h5')
-        self.parser.add_argument('--compression', default='gzip', help='compression used for datasets in predictions '
-                                                                       'h5 file. One of "lzf" or "gzip" (default)')
+        self.parser.add_argument('--compression', default='gzip',
+                                 help='compression used for datasets in predictions h5 file. '
+                                      'One of "gzip" (default), "lzf", or "none"')
         self.parser.add_argument('--compression-threads', type=int, default=4,
                                  help='number of CPU threads compressing the predictions with gzip while the GPU '
                                       'predicts the next batches; 0 compresses in the main thread after each batch '
@@ -645,6 +665,8 @@ class HelixerModel(ABC):
                 args[arg] = default
 
         self.__dict__.update(args)
+        if self.compression == 'none':
+            self.compression = None
         # absolute, as _print_model_info changes the working directory before computing the md5sum of the model
         if self.load_model_path:
             self.load_model_path = os.path.abspath(self.load_model_path)
@@ -987,7 +1009,7 @@ class HelixerModel(ABC):
                                             chunks=(1,) + pred_dset.shape[1:],
                                             dtype='float16',
                                             compression=self.compression,
-                                            shuffle=True)
+                                            shuffle=self.compression is not None)
                 dset = pred_out[dset_name]
                 old_len = dset.shape[0]
                 dset.resize(old_len + pred_dset.shape[0], axis=0)
@@ -1073,7 +1095,7 @@ class HelixerModel(ABC):
             cmd = ['git', 'describe', '--always']  # show tag or hash if no tag available
             commit = subprocess.check_output(cmd, stderr=subprocess.STDOUT).strip().decode()
             logger.info(f'Current Helixer branch: {branch} ({commit})')
-        except subprocess.CalledProcessError:
+        except (subprocess.CalledProcessError, FileNotFoundError):
             logger.info(f'Current Helixer version: {version("helixer")}')
 
         try:
@@ -1081,7 +1103,7 @@ class HelixerModel(ABC):
                 cmd = ['md5sum', self.load_model_path]
                 self.loaded_model_hash = subprocess.check_output(cmd).strip().decode()
                 logger.info(f'Md5sum of the loaded model: {self.loaded_model_hash}')
-        except subprocess.CalledProcessError:
+        except (subprocess.CalledProcessError, FileNotFoundError):
             logger.warning('An error occurred while running a subprocess, unable to record loaded_model_hash')
             self.loaded_model_hash = 'error'
 
@@ -1098,13 +1120,13 @@ class HelixerModel(ABC):
     def run(self) -> None:
         def load_model_strategy():
             if not self.input_coverage:
-                model = load_model(self.load_model_path)
+                model = load_model(self.load_model_path, compile=False)
             else:
                 # for whatever reason, the fine-tuning method is not saving the full model
                 # in an entirely valid h5 file (depending on if you ask h5py or h5ls). puh.
                 # thus loading the original model is both the easiest way to get architecture
                 # setup and seems safer to make sure _all_ and not just _new_ weights are there
-                oldmodel = load_model(self.pretrained_model_path)
+                oldmodel = load_model(self.pretrained_model_path, compile=False)
                 # repeat everything done setting up training to get exact architecture
                 # freeze weights and replace everything from the dense layer
                 dense_at = [l.name for l in oldmodel.layers].index('dense')
@@ -1232,8 +1254,10 @@ class HelixerModel(ABC):
         if self.optimizer.lower() == 'adam':
             self.optimizer = optimizers.Adam(learning_rate=self.learning_rate, clipnorm=self.clip_norm)
         elif self.optimizer.lower() == 'adamw':
-            self.optimizer = AdamW(learning_rate=self.learning_rate, clipnorm=self.clip_norm,
-                                   weight_decay=self.weight_decay)
+            # Keras AdamW scales weight_decay by lr, unlike the legacy tensorflow_addons AdamW
+            wd = self.weight_decay / self.learning_rate if self.learning_rate else 0.0
+            self.optimizer = optimizers.AdamW(learning_rate=self.learning_rate, clipnorm=self.clip_norm,
+                                              weight_decay=wd)
 
     def insert_coverage_before_hat(self, oldmodel: Model, dense_at: int) -> Model:
         """splits input in half, feeds CATG to the main model, and coverage in before tuning layers"""

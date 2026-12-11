@@ -32,10 +32,10 @@ class ParameterParser(ABC):
                                    'the command line.')
 
         self.data_group = self.parser.add_argument_group("Data generation parameters")
-        self.data_group.add_argument('--compression', type=str, choices=['gzip', 'lzf'],
+        self.data_group.add_argument('--compression', type=str, choices=['gzip', 'lzf', 'none'],
                                      help='Compression algorithm used for the intermediate .h5 output '
                                           'files with a fixed compression level of 4. '
-                                          '(Default is "gzip", which is much slower than "lzf".)')
+                                          '(Default is "gzip", which is much slower than "lzf" or "none".)')
         self.parser.add_argument('--version', action='version', version='%(prog)s ' + version('helixer'))
         # Default values have to be specified - and potentially added - here
         self.defaults = {'compression': 'gzip'}

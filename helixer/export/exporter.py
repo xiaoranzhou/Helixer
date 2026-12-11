@@ -35,9 +35,11 @@ class HelixerExportControllerBase(object):
 
     @staticmethod
     def _create_dataset(h5_file: h5py.File, key: str, matrix: np.ndarray, dtype: str,
-                        compression: str = 'gzip', create_empty: bool = True) -> None:
+                        compression: str | None = 'gzip', create_empty: bool = True) -> None:
+        if compression == 'none':
+            compression = None
         shape = list(matrix.shape)
-        shuffle = len(shape) > 1
+        shuffle = compression is not None and len(shape) > 1
         if create_empty:
             shape[0] = 0  # create w/o size
         h5_file.create_dataset(key,

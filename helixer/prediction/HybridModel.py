@@ -1,4 +1,8 @@
 #! /usr/bin/env python3
+import importlib.util
+import os
+if importlib.util.find_spec("tf_keras") is not None:
+    os.environ.setdefault("TF_USE_LEGACY_KERAS", "1")
 import tensorflow as tf
 import logging.config
 import sys
@@ -9,7 +13,7 @@ from termcolor import colored
 from tensorflow.keras.models import Model
 from tensorflow.keras.layers import (Conv1D, LSTM, Dense, Bidirectional, Dropout, Reshape,
                                      Activation, Input, BatchNormalization)
-from keras.utils import register_keras_serializable
+from tensorflow.keras.utils import register_keras_serializable
 from tensorflow.keras.layers import Layer
 from tensorflow.keras.activations import relu
 from helixer.prediction.HelixerModel import HelixerModel, HelixerSequence
