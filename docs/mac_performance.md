@@ -1,4 +1,4 @@
-# Performance of Helixer v0.3.8 on Apple Silicon (Mac Studio M3 Ultra)
+# Performance of Helixer v0.3.8 on Apple Silicon (Mac Studio M3 Ultra) (RTX6000 run is not done by me)  
 
 End-to-end benchmark of **Helixer `v0.3.8`** + **HelixerPost `v0.4.0`** across all five plant genomes from [docs/performance.md](performance.md) (*A. thaliana* `142.5 Mb` through *C. arabica* `1,185.7 Mb`, `2.73 Gb` combined), comparing **Mac Studio M3 Ultra** (Metal GPU) against `usadellab`'s **NVIDIA RTX PRO 6000 Blackwell + Intel Xeon E5-2690 v4** reference runs.
 
